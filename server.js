@@ -7,8 +7,41 @@ const app = express();
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
-const bot = new TelegramBot(process.env.BOT_TOKEN, { polling: true });
+// Render automatically sets RENDER_EXTERNAL_URL for us
+const WEBHOOK_URL = process.env.RENDER_EXTERNAL_URL 
+  ? `${process.env.RENDER_EXTERNAL_URL}/bot${process.env.BOT_TOKEN}` 
+  : null;
+
+// Initialize bot. 
+// If we have a webhook URL, we don't use polling. If testing locally, we use polling.
+const bot = new TelegramBot(process.env.BOT_TOKEN, {
+  polling: !WEBHOOK_URL
+});
+
 const CHAT_ID = process.env.CHAT_ID;
+
+// Set the webhook if we are on Render
+if (WEBHOOK_URL) {
+  bot.setWebHook(WEBHOOK_URL).then(() => {
+    console.log('Webhook set successfully for Telegram.');
+  }).catch((err) => {
+    console.error('Failed to set webhook:', err.message);
+  });
+  
+  // Telegram sends POST requests to this endpoint
+  app.post(`/bot${process.env.BOT_TOKEN}`, (req, res) => {
+    bot.processUpdate(req.body);
+    res.sendStatus(200);
+  });
+}
+
+// Prevent crash on any network errors
+bot.on('polling_error', (error) => {
+  console.log('Telegram polling error (ignored):', error.code);
+});
+bot.on('webhook_error', (error) => {
+  console.log('Telegram webhook error (ignored):', error.code);
+});
 
 // in-memory store (swap for a DB later if you scale)
 const orders = {};
@@ -33,7 +66,7 @@ app.post('/api/order', (req, res) => {
 
   bot.sendMessage(CHAT_ID,
     `🛒 *New order*\nID: ${orderId}\nItem: ${type} #${itemId}\nPrice: ₦${item.price}\nBuyer: ${buyerName}\nContact: ${buyerContact}\n\nBuyer must send ₦${item.price} to ${process.env.OPAY_ACCOUNT} (${process.env.OPAY_NAME}).\nApprove with /approve_${orderId} once money lands.`,
-    { parse_mode: 'Markdown' });
+    { parse_mode: 'Markdown' }).catch(e => console.log('Bot message failed:', e.message));
 
   res.json({ orderId, amount: item.price, opay: process.env.OPAY_ACCOUNT, opayName: process.env.OPAY_NAME });
 });
